@@ -19,12 +19,12 @@ from .core import DecodeResult
 # Formatters
 # ---------------------------------------------------------------------------
 
-def format_hex_dump(byte_list: list[int], bytes_per_line: int = 16) -> str:
+def format_hex_dump(byte_list: list[int | None], bytes_per_line: int = 16) -> str:
     """Return a hex dump string with offset, hex columns, and ASCII sidebar."""
     lines = []
     for i in range(0, len(byte_list), bytes_per_line):
         chunk = byte_list[i:i + bytes_per_line]
-        hex_part = ' '.join(f'{b:02X}' for b in chunk)
+        hex_part = ' '.join(('??' if b is None else f'{b:02X}') for b in chunk)
         ascii_part = format_ascii(chunk)
         # Pad hex columns so the ASCII sidebar aligns consistently
         hex_col_width = bytes_per_line * 3 - 1
@@ -32,14 +32,14 @@ def format_hex_dump(byte_list: list[int], bytes_per_line: int = 16) -> str:
     return '\n'.join(lines)
 
 
-def format_binary(byte_list: list[int]) -> str:
+def format_binary(byte_list: list[int | None]) -> str:
     """Return bytes formatted as space-separated 8-bit binary strings."""
-    return ' '.join(f'{b:08b}' for b in byte_list)
+    return ' '.join(('????????' if b is None else f'{b:08b}') for b in byte_list)
 
 
-def format_ascii(byte_list: list[int]) -> str:
+def format_ascii(byte_list: list[int | None]) -> str:
     """Return bytes as an ASCII string (non-printable bytes become '.')."""
-    return ''.join(chr(b) if 32 <= b < 127 else '.' for b in byte_list)
+    return ''.join('?' if b is None else chr(b) if 32 <= b < 127 else '.' for b in byte_list)
 
 
 # ---------------------------------------------------------------------------
@@ -68,6 +68,12 @@ def print_results(
     print(f'  Packets found:            {result.num_packets}', file=out)
     print(f'  Manchester decode errors: {result.manchester_errors}', file=out)
     print(f'  Trailing raw bits:        {result.trailing_bits}', file=out)
+    if result.sync_offsets:
+        print('  Sync offsets:', *result.sync_offsets, file=out)
+    if result.discarded_sync_offsets:
+        print('  Truncated frame sync offsets:', *result.discarded_sync_offsets, file=out)
+    if result.error_offsets:
+        print('  Invalid pair offsets:', *result.error_offsets, file=out)
     print(f'  Incomplete bytes:         {result.incomplete_bytes}', file=out)
     print(sep, file=out)
     print(file=out)
@@ -82,7 +88,7 @@ def print_results(
     if output_mode == 'ascii':
         print('Decoded Message:', file=out)
         print(file=out)
-        print(''.join(chr(b) for b in all_bytes), file=out)
+        print(''.join('?' if b is None else chr(b) for b in all_bytes), file=out)
 
     elif output_mode in ('hex', 'binary'):
         formatter = format_hex_dump if output_mode == 'hex' else format_binary
@@ -101,6 +107,6 @@ def print_results(
         print(file=out)
         print('Per-Packet Detail:', file=out)
         for idx, pkt_bytes in enumerate(result.packet_bytes):
-            hex_str = ' '.join(f'{b:02X}' for b in pkt_bytes)
+            hex_str = ' '.join(('??' if b is None else f'{b:02X}') for b in pkt_bytes)
             ascii_str = format_ascii(pkt_bytes)
             print(f'  Packet {idx:>3}: [{hex_str}]  "{ascii_str}"', file=out)

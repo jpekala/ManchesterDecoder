@@ -80,6 +80,8 @@ Supply a list of encoded 0 and 1 integers, a positive integer packet size in byt
 | `--convention ieee` | IEEE 802.3 convention — second bit of pair is data (default) |
 | `--convention thomas` | G.E. Thomas convention — first bit of pair is data |
 | `--invert` | Invert all decoded bits before byte conversion |
+| `--preserve-alignment` | Keep unknown bit positions and report invalid pair offsets |
+| `--sync-word BITS` | Find each payload after this reserved sequence of raw 0/1 symbols |
 
 ### Output Options
 
@@ -142,7 +144,49 @@ The tool divides the input bit stream into fixed-size packets:
 packet_size = num_data_bytes × 2 × 8
 ```
 
-Each decoded data byte requires 8 bits; Manchester encoding doubles each bit into a transition pair, so one decoded byte occupies 16 raw bits. The tool processes as many complete packets as the input contains and reports the remaining raw symbol count as `trailing_bits`. Each identical pair inside a complete packet increments `manchester_errors`. After skipping those pairs, a packet with a partial decoded byte increments `incomplete_bytes`. Only whole bytes appear in `packet_bytes`.
+Each decoded data byte requires 8 bits; Manchester encoding doubles each bit into a transition pair, so one decoded byte occupies 16 raw bits. The tool processes as many complete packets as the input contains and reports the remaining raw symbol count as `trailing_bits`. Each identical pair inside a complete packet increments `manchester_errors`. In the default mode, after skipping those pairs, a packet with a partial decoded byte increments `incomplete_bytes`. Only whole bytes appear in `packet_bytes`.
+
+## Diagnosing damaged captures (2.2.0)
+
+Use `--preserve-alignment` to keep eight decoded positions per byte. An invalid
+pair contributes an unknown bit (`None` in `decoded_packets`), and its byte is
+`None` in `packet_bytes`. Later bytes retain their positions. The report displays
+an unknown byte as `?` in ASCII, `??` in hex, or `????????` in binary.
+`error_offsets` records the zero-based raw symbol index of each bad pair’s first
+symbol. Unknown bytes count toward alignment; they do not increment
+`incomplete_bytes`.
+
+```bash
+printf '101 00001111 0001101010101001 1001101010100110' > damaged.txt
+manchester-decode -f damaged.txt -d 2 --sync-word 00001111 --preserve-alignment --output hex --no-clear
+```
+
+The marker starts at offset 3. The first payload pair is invalid at offset 11.
+The hex output is `?? 42`: the second byte still decodes to `B`.
+
+For captures that start mid-packet, set `--sync-word` to a delimiter reserved
+by the protocol. Supply the raw symbols as transmitted, before convention
+selection or inversion. The decoder looks for exact, non-overlapping matches
+at any raw symbol offset. Each marker begins one fixed-size payload; `-d`
+excludes the marker. If the next marker or end of input arrives too soon, the
+decoder discards the truncated frame and continues at the next marker. Choose a
+pattern that cannot also occur in or across payload data, because an in-band
+match starts a new frame.
+
+The Python API accepts both options independently:
+
+```python
+bits = parse_text_bits("101 00001111 100110 00001111 1001101010100110")
+result = decode_manchester(bits, 1, sync_word="00001111", preserve_alignment=True)
+assert result.packet_bytes == [[0x42]]
+assert result.discarded_sync_offsets == [3]
+assert result.sync_offsets == [17]
+```
+
+`sync_offsets` lists markers for complete packets in output order.
+`trailing_bits` counts all raw symbols after the last complete payload, or the
+entire capture when no payload was recovered. Without a sync word, packet
+boundaries start at raw offset zero as before.
 
 ## Output Example
 
