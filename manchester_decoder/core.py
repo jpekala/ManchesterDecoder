@@ -10,6 +10,7 @@ Phases:
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 
@@ -22,12 +23,15 @@ class DecodeResult:
     """All data produced by a single decode run."""
     raw_bits: list[int] = field(default_factory=list)
     packets: list[list[int]] = field(default_factory=list)          # raw encoded packets
-    decoded_packets: list[list[int]] = field(default_factory=list)  # decoded bit packets
-    packet_bytes: list[list[int]] = field(default_factory=list)     # decoded byte packets
+    decoded_packets: list[list[int | None]] = field(default_factory=list)  # decoded bit packets
+    packet_bytes: list[list[int | None]] = field(default_factory=list)     # decoded byte packets
     manchester_errors: int = 0
     incomplete_bytes: int = 0
     num_packets: int = 0
     trailing_bits: int = 0
+    sync_offsets: list[int] = field(default_factory=list)  # markers of complete frames
+    discarded_sync_offsets: list[int] = field(default_factory=list)
+    error_offsets: list[int] = field(default_factory=list)  # raw offsets in diagnostic mode
 
 
 # ---------------------------------------------------------------------------
@@ -98,11 +102,34 @@ def detect_format(raw_data: bytes) -> str:
 # Phase 3 — Manchester decode
 # ---------------------------------------------------------------------------
 
+def _framed_starts(bits: list[int], size: int, sync_word: str,
+                   result: DecodeResult) -> Iterator[int]:
+    """Yield complete payload starts and record the markers of truncated frames."""
+
+    if not isinstance(sync_word, str) or not sync_word or set(sync_word) - {'0', '1'}:
+        raise ValueError("sync_word must be a nonempty string of 0 and 1 symbols")
+    marker = bytes(map(int, sync_word))
+    capture = bytes(bits)
+    offset = capture.find(marker)
+    while offset >= 0:
+        start = offset + len(marker)
+        following = capture.find(marker, start)
+        end = len(capture) if following < 0 else following
+        if end - start >= size:
+            yield start
+        else:
+            result.discarded_sync_offsets.append(offset)
+        offset = following
+
+
 def decode_manchester(
     bits: list[int],
     num_data_bytes: int,
     convention: str = 'ieee',
     invert: bool = False,
+    *,
+    preserve_alignment: bool = False,
+    sync_word: str | None = None,
 ) -> DecodeResult:
     """
     Decode Manchester-encoded bits into structured packets.
@@ -125,14 +152,16 @@ def decode_manchester(
         num_data_bytes: Number of data bytes per packet.
         convention:     'ieee' (default) or 'thomas'.
         invert:         Flip every decoded data bit before byte conversion.
+        preserve_alignment: Keep invalid bit positions and their bytes as None.
+        sync_word:      Reserved raw-symbol delimiter preceding each payload.
 
     Returns:
         Decoded packets and counters. trailing_bits counts unused raw symbols
         after the last complete packet. incomplete_bytes counts complete packets
-        whose valid transitions leave a partial decoded byte.
+        whose output ends in a partial byte in legacy mode.
 
     Raises:
-        ValueError: For an invalid packet size or convention.
+        ValueError: For an invalid packet size, convention or sync word.
     """
     if isinstance(num_data_bytes, bool) or not isinstance(num_data_bytes, int) or num_data_bytes < 1:
         raise ValueError("num_data_bytes must be a positive integer")
@@ -141,8 +170,16 @@ def decode_manchester(
 
     result = DecodeResult(raw_bits=bits)
     packet_size = num_data_bytes * 16
-    result.num_packets, result.trailing_bits = divmod(len(bits), packet_size)
-    for start in range(0, result.num_packets * packet_size, packet_size):
+    result.trailing_bits = len(bits)
+    if sync_word is None:
+        starts = range(0, len(bits) - packet_size + 1, packet_size)
+    else:
+        starts = _framed_starts(bits, packet_size, sync_word, result)
+    for start in starts:
+        result.trailing_bits = len(bits) - start - packet_size
+        result.num_packets += 1
+        if sync_word is not None:
+            result.sync_offsets.append(start - len(sync_word))
         packet = bits[start:start + packet_size]
         result.packets.append(packet)
         decoded = []
@@ -150,6 +187,9 @@ def decode_manchester(
             first, second = packet[index], packet[index + 1]
             if first == second:
                 result.manchester_errors += 1
+                if preserve_alignment:
+                    decoded.append(None)
+                    result.error_offsets.append(start + index)
                 continue
             bit = second if convention == 'ieee' else first
             decoded.append(1 - bit if invert else bit)
@@ -158,10 +198,11 @@ def decode_manchester(
         whole_bytes, remainder = divmod(len(decoded), 8)
         if remainder:
             result.incomplete_bytes += 1
-        result.packet_bytes.append([
-            bits_to_dec(decoded[offset:offset + 8])
-            for offset in range(0, whole_bytes * 8, 8)
-        ])
+        values = []
+        for offset in range(0, whole_bytes * 8, 8):
+            chunk = decoded[offset:offset + 8]
+            values.append(None if None in chunk else bits_to_dec(chunk))
+        result.packet_bytes.append(values)
 
     return result
 

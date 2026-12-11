@@ -94,6 +94,11 @@ Examples:
         help='Invert all decoded bits before byte conversion.',
     )
 
+    parser.add_argument('--preserve-alignment', action='store_true',
+                        help='Keep invalid bit positions and mark affected bytes as unknown.')
+    parser.add_argument('--sync-word', metavar='BITS',
+                        help='Reserved raw 0/1 delimiter preceding each fixed-size payload.')
+
     # --- Output options ---
     parser.add_argument(
         '--output',
@@ -161,19 +166,17 @@ def main() -> int:
             bits = parse_text_bits(raw_data.decode('ascii', errors='replace'))
         else:
             bits = validate_bits(raw_data)
+        result = decode_manchester(
+            bits, args.data_bytes, args.convention, args.invert,
+            preserve_alignment=args.preserve_alignment, sync_word=args.sync_word,
+        )
     except ValueError as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         return 1
 
-    # Decode
-    result = decode_manchester(
-        bits=bits,
-        num_data_bytes=args.data_bytes,
-        convention=args.convention,
-        invert=args.invert,
-    )
-
-    if result.num_packets == 0:
+    if result.num_packets == 0 and args.sync_word is not None:
+        print('WARNING: No complete sync-framed packets found.', file=sys.stderr)
+    elif result.num_packets == 0:
         print(
             'WARNING: No complete packets found. '
             'Check --data-bytes value vs input length '
