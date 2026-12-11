@@ -1,0 +1,27 @@
+name: Attach verified v2.1.0 distributions
+on:
+  push:
+    branches: ['attach/v2.1.0-pypi-files']
+permissions:
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download and verify original PyPI files
+        run: |
+          curl -fsS 'https://pypi.org/pypi/manchester-decoder/2.1.0/json' -o metadata.json
+          mkdir dist
+          cd dist
+          for file in manchester_decoder-2.1.0-py3-none-any.whl manchester_decoder-2.1.0.tar.gz; do
+            url=$(jq -er --arg file "$file" '.urls[] | select(.filename == $file) | .url' ../metadata.json)
+            curl --fail --silent --show-error --proto '=https' "$url" -o "$file"
+          done
+          sha256sum -c <<'SUMS'
+          2a7e9d62874d1da909fc6a7f7b97a3cd3cd96b8efce17e1d945387d27b04c494  manchester_decoder-2.1.0-py3-none-any.whl
+          ff0040abfa5dab4fc5c35fce527a495ef6300a95ee0ef2e19c84dc1ef520fd8d  manchester_decoder-2.1.0.tar.gz
+          SUMS
+      - name: Attach files to the existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v2.1.0 --repo jpekala/ManchesterDecoder dist/*
