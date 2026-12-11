@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "manchester-decoder"
 dynamic = ["version"]
-description = "Decode IEEE and G.E. Thomas Manchester-encoded packets from binary or text captures"
+description = "Decode Manchester, Differential Manchester and RC-5 from raw symbols or timestamped edges"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

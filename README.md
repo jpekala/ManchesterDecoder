@@ -1,6 +1,6 @@
 # Manchester Decoder
 
-Decode Manchester-encoded captures from a Python program or the `manchester-decode` command. Each packet has a fixed number of data bytes.
+Decode Manchester-encoded captures from a Python program or the `manchester-decode` command. Read binary symbols, text bits, or timestamped edges. Decode fixed-size Manchester packets, Differential Manchester bits, or a 14-bit RC-5 infrared frame.
 
 ## What is Manchester Encoding?
 
@@ -58,17 +58,90 @@ assert result.incomplete_bytes == result.manchester_errors == 0
 
 Supply a list of encoded 0 and 1 integers, a positive integer packet size in bytes, and optionally `convention="thomas"` or `invert=True`. Invalid sizes and unknown conventions raise `ValueError`. Use `validate_bits` from `manchester_decoder.core` to parse a binary capture.
 
+## Timestamped edges, Differential Manchester and RC-5 (2.3.0)
+
+### Read a digital edge capture
+
+Use the CSV header `timestamp_us,level`. The first row gives the level at the
+start of the first half-bit. Each subsequent edge gives its timestamp in
+microseconds and the **new** level. Finish with the capture end time and an
+empty level so the decoder can measure the final run. Timestamps must increase.
+Crop to the signal of interest, including the entire first and last half-bit.
+
+At 10,000 data bits per second each half-bit lasts 50 µs. For example:
+
+```python
+from manchester_decoder import parse_edge_csv, decode_differential
+
+csv_text = "timestamp_us,level\n0,0\n50,1\n150,0\n200,"
+symbols = parse_edge_csv(csv_text, bit_rate=10_000, tolerance=0.2)
+assert symbols == [0, 1, 1, 0]
+assert decode_differential(symbols, previous_level=1) == [0, 1]
+```
+
+The reader accepts runs of one or two half-bits. The tolerance is measured
+in half-bit periods: `0.2` allows ±10 µs around either 50 or 100 µs in this
+example. A timing error identifies the offending interval. Use a fraction from
+zero to less than 0.5. Long idle gaps should be trimmed or split into frames.
+
+### Decode Differential Manchester
+
+A transition at the start of a bit means zero; no boundary transition means one.
+Every bit still needs a midpoint transition. Supply the signal level immediately
+before the first bit when known. Omitting it yields `None` for the first bit
+(`?` in the CLI). The decoder assumes pair alignment and raises `ValueError`
+on a missing midpoint or an odd number of symbols. Inverting all levels,
+including the previous level, gives the same payload.
+
+```bash
+manchester-decode -f edges.csv --format edges --bit-rate 10000 --tolerance 0.2 --protocol differential --previous-level 1
+```
+
+Use the same edge reader for ordinary Manchester packets with
+`manchester-decode -f edges.csv --bit-rate 10000 -d 1`, or pass its returned
+symbols to `decode_manchester` in Python.
+
+### Decode an RC-5 remote-control frame
+
+The [example edge capture](https://github.com/jpekala/ManchesterDecoder/blob/v2.3.0/examples/rc5.csv) is a synthetic demodulated infrared
+envelope with 889 µs half-bits. From the checkout, both entry points decode it:
+
+```bash
+manchester-decode -f examples/rc5.csv --protocol rc5 --no-clear
+# RC-5 address=5 command=17 toggle=1 bits=11100101010001
+```
+
+```python
+from pathlib import Path
+from manchester_decoder import parse_edge_csv, decode_rc5
+
+levels = parse_edge_csv(Path("examples/rc5.csv").read_text(), bit_rate=500_000 / 889)
+frame = decode_rc5(levels)
+assert (frame.address, frame.command, frame.toggle) == (5, 17, 1)
+assert len(frame.raw_bits) == 14
+```
+
+Supply one complete frame, including the leading idle half-bit of the start
+bit. A burst is level 1 by default. For a receiver whose output goes low during
+a burst, use `active_low=True` or `--active-low`. The CLI uses the nominal
+RC-5 rate for edge CSV unless `--bit-rate` is supplied. Text and binary symbol
+inputs also work with either protocol. The 14-bit frame includes the field bit
+for commands 64–127. Repeated frames from a held button retain their toggle;
+compare frames from the same remote to identify a new press. RC-5 returns the
+observed toggle on each call.
+
 ### Required Arguments
 
 | Argument | Description |
 |---|---|
 | `-f`, `--file FILE` | Input file containing Manchester-encoded bits |
-| `-d`, `--data-bytes N` | Number of data bytes per packet (e.g. `14`) |
+| `-d`, `--data-bytes N` | Payload bytes per packet, required only for the default Manchester decoder |
 
 ### Input Format Options
 
 | Argument | Description |
 |---|---|
+| `--format edges` | Read timestamped digital levels in CSV format |
 | `--format auto` | Auto-detect input format (default) |
 | `--format binary` | Each byte in the file is `0x00` or `0x01` (one bit per byte) |
 | `--format text` | File contains ASCII `0` and `1` characters |
@@ -134,9 +207,9 @@ A plain text file containing only `0` and `1` characters. Whitespace (spaces, ta
 ```
 
 ### Auto-detection
-By default the tool inspects the first 64 bytes of the file. If all bytes are ASCII `0`/`1` or whitespace, text format is assumed; otherwise binary format is assumed.
+Auto-detection recognizes the edge CSV header first. For other files the tool inspects the first 64 bytes of the file. If all bytes are ASCII `0`/`1` or whitespace, text format is assumed; otherwise binary format is assumed.
 
-## Packet Sizing
+## Manchester Packet Sizing
 
 The tool divides the input bit stream into fixed-size packets:
 
@@ -227,6 +300,8 @@ The development pin lives in `.python-version`. The test extra in `pyproject.tom
 - **2018** — The original Python 2 decoder read binary captures.
 - **2.0** — The Python 3 rewrite added text input, both conventions and multiple output formats.
 - **2.1** — The library and installed command share the packet decoder. This release adds packet argument validation, trailing-bit reporting, wheel and source packaging, and a Python 3 compatibility entry point for the original flags.
+- **2.2** — Alignment diagnostics and sync-word framing.
+- **2.3** — Timestamped edge CSV, Differential Manchester, and RC-5 frame decoding.
 
 ## License and release
 
