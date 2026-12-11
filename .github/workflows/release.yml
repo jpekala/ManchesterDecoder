@@ -1,0 +1,103 @@
+name: Publish Python distribution
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - run: |
+          python -m pip install -r requirements.txt build twine
+          test "v$(python -c 'from manchester_decoder import __version__; print(__version__)')" = "$GITHUB_REF_NAME"
+          python -m pytest
+          python -m build
+          python -m twine check --strict dist/*
+          sha256sum dist/* > SHA256SUMS
+      - name: Exercise both distributions outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          printf '1001101010101001' > capture.txt
+          for artifact in "$GITHUB_WORKSPACE"/dist/*; do
+            envdir="$RUNNER_TEMP/$(basename "$artifact").env"
+            python -m venv "$envdir"
+            "$envdir/bin/python" -m pip install "$artifact"
+            "$envdir/bin/python" -I -c 'from manchester_decoder import decode_manchester; assert decode_manchester(list(map(int,"1001101010101001")),1).packet_bytes == [[65]]'
+            "$envdir/bin/manchester-decode" -f capture.txt -d 1 --no-clear | grep -Fx A
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: distributions
+          path: |
+            dist/
+            SHA256SUMS
+  testpypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
+      - run: sha256sum -c SHA256SUMS
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
+  verify-testpypi:
+    needs: testpypi
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
+      - name: Check staged files against the release and run the installed CLI
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir fetched
+          for ext in whl tar.gz; do
+            file=$(basename dist/*."$ext")
+            for attempt in {1..12}; do
+              url=$(curl -fsS "https://test.pypi.org/pypi/manchester-decoder/$version/json" | jq -er --arg file "$file" '.urls[] | select(.filename == $file) | .url') && curl -fsSL "$url" -o "fetched/$file" && break
+              sleep 5
+            done
+            cmp "fetched/$file" "dist/$file"
+          done
+          python3 -m venv smoke
+          smoke/bin/python -m pip install --no-index fetched/*.whl
+          printf '1001101010101001' > capture.txt
+          smoke/bin/manchester-decode -f capture.txt -d 1 --no-clear | grep -Fx A
+  pypi:
+    needs: verify-testpypi
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
+      - run: sha256sum -c SHA256SUMS
+      - uses: pypa/gh-action-pypi-publish@release/v1
+  verify-pypi:
+    needs: pypi
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          package="manchester-decoder==${GITHUB_REF_NAME#v}"
+          python3 -m venv smoke
+          for attempt in {1..12}; do
+            smoke/bin/python -m pip install --no-cache-dir "$package" && break
+            sleep 5
+          done
+          printf '1001101010101001' > capture.txt
+          smoke/bin/manchester-decode -f capture.txt -d 1 --no-clear | grep -Fx A
+          pipx install "$package"
+          "$HOME/.local/bin/manchester-decode" -f capture.txt -d 1 --no-clear | grep -Fx A

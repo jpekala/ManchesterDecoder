@@ -1,5 +1,5 @@
 """
-Unit tests for decoder/core.py
+Unit tests for manchester_decoder/core.py
 
 Tests cover:
   - validate_bits        (binary input parsing)
@@ -10,7 +10,7 @@ Tests cover:
 """
 
 import pytest
-from decoder.core import (
+from manchester_decoder.core import (
     validate_bits,
     parse_text_bits,
     detect_format,
@@ -263,3 +263,31 @@ class TestDecodeManchesterThomas:
         encoded = self._encode_bytes([0x41])
         result = decode_manchester(encoded, num_data_bytes=1, convention='ieee')
         assert result.packet_bytes[0] != [0x41]
+
+
+@pytest.mark.parametrize("size", [0, -1, 1.5, True])
+def test_invalid_packet_size(size):
+    with pytest.raises(ValueError, match="positive integer"):
+        decode_manchester([], size)
+
+
+def test_unknown_convention():
+    with pytest.raises(ValueError, match="convention"):
+        decode_manchester([], 1, convention="ieee802")
+
+
+@pytest.mark.parametrize("tail", [0, 1, 15])
+def test_trailing_bits_are_independent_of_transition_errors(tail):
+    from manchester_decoder import DecodeResult, decode_manchester
+
+    result = decode_manchester([0, 0] + [1, 0] * 7 + [1] * tail, 1)
+    assert isinstance(result, DecodeResult)
+    assert result.trailing_bits == tail
+    assert result.incomplete_bytes == result.manchester_errors == 1
+    assert result.num_packets == 1
+
+
+def test_capture_shorter_than_one_packet():
+    result = decode_manchester([1, 0], 1)
+    assert result.trailing_bits == 2
+    assert result.num_packets == result.incomplete_bytes == result.manchester_errors == 0
