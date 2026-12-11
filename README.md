@@ -19,13 +19,20 @@ The package requires Python 3.10 or newer and uses only the standard library at 
 
 ## Installation
 
-From the project checkout or extracted source distribution, install into your active virtual environment:
+Install the library from [PyPI](https://pypi.org/project/manchester-decoder/) in your active virtual environment.
 
 ```bash
-python -m pip install .
+python -m pip install manchester-decoder
 ```
 
-For an isolated command-line install, use `pipx install .` from the same directory. The distribution name is `manchester-decoder` and the Python import name is `manchester_decoder`.
+Import it as `manchester_decoder`. For an isolated install of the `manchester-decode` command, use pipx.
+
+```bash
+pipx install manchester-decoder
+manchester-decode --help
+```
+
+To install from a checkout or extracted source archive, run `python -m pip install .` from the project directory.
 
 ## Usage
 
