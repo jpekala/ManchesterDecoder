@@ -86,9 +86,11 @@ def detect_format(raw_data: bytes) -> str:
     """
     Auto-detect whether input is binary (bytes 0x00/0x01) or text ('0'/'1').
 
-    Inspects up to the first 64 bytes. Returns 'text' if every sampled byte
+    Recognizes the edge CSV header first, then inspects up to the first 64 bytes. Returns 'text' if every sampled byte
     is an ASCII digit or whitespace; otherwise returns 'binary'.
     """
+    if raw_data.startswith((b"timestamp_us,level\n", b"timestamp_us,level\r")):
+        return 'edges'
     if not raw_data:
         return 'binary'
     sample = raw_data[:64]

@@ -15,8 +15,11 @@ from __future__ import annotations
 import os
 import sys
 import argparse
+from contextlib import nullcontext
 
 from .core import validate_bits, parse_text_bits, detect_format, decode_manchester
+from .edges import parse_edge_csv
+from .protocols import decode_differential, decode_rc5
 from .utils import print_results
 
 
@@ -62,7 +65,6 @@ Examples:
     )
     parser.add_argument(
         '-d', '--data-bytes',
-        required=True,
         type=int,
         metavar='N',
         help='Number of data bytes per packet (e.g. 14).',
@@ -71,21 +73,30 @@ Examples:
     # --- Input format ---
     parser.add_argument(
         '--format',
-        choices=['auto', 'binary', 'text'],
+        choices=['auto', 'binary', 'text', 'edges'],
         default='auto',
         help=(
             'Input format. '
             '"binary": each byte is 0x00 or 0x01 (original format). '
             '"text": file contains ASCII "0" and "1" characters. '
+            '"edges": timestamp_us,level CSV. '
             '"auto": detect automatically (default).'
         ),
     )
+
+    parser.add_argument('--protocol', choices=['manchester', 'differential', 'rc5'],
+                        default='manchester', help='Decoder to use (default: manchester).')
+    parser.add_argument('--bit-rate', type=float, help='Data bits per second for edge CSV.')
+    parser.add_argument('--tolerance', type=float, help='Edge tolerance in half-bits (default: 0.2).')
+    parser.add_argument('--previous-level', type=int, choices=[0, 1],
+                        help='Signal level before the first differential bit.')
+    parser.add_argument('--active-low', action='store_true', help='Decode an active-low RC-5 envelope.')
 
     # --- Decode options ---
     parser.add_argument(
         '--convention',
         choices=['ieee', 'thomas'],
-        default='ieee',
+        default=None,
         help='Manchester convention to use (default: ieee).',
     )
     parser.add_argument(
@@ -103,7 +114,7 @@ Examples:
     parser.add_argument(
         '--output',
         choices=['ascii', 'hex', 'binary'],
-        default='ascii',
+        default=None,
         help='Output format for decoded data (default: ascii).',
     )
     parser.add_argument(
@@ -134,7 +145,17 @@ def main() -> int:
     args = parser.parse_args()
 
     # Validate data-bytes
-    if args.data_bytes <= 0:
+    if args.protocol == 'manchester' and args.data_bytes is None:
+        parser.error('Manchester packet decoding requires --data-bytes')
+    if args.protocol != 'manchester' and any((args.data_bytes is not None, args.convention,
+                                               args.sync_word is not None, args.preserve_alignment,
+                                               args.invert, args.output, args.verbose)):
+        parser.error('packet framing, convention, and packet output options require --protocol manchester')
+    if args.previous_level is not None and args.protocol != 'differential':
+        parser.error('--previous-level requires --protocol differential')
+    if args.active_low and args.protocol != 'rc5':
+        parser.error('--active-low requires --protocol rc5')
+    if args.data_bytes is not None and args.data_bytes <= 0:
         print(
             f'ERROR: --data-bytes must be a positive integer, got {args.data_bytes}.',
             file=sys.stderr,
@@ -162,21 +183,41 @@ def main() -> int:
     # Determine format and parse to a flat bit list
     fmt = args.format if args.format != 'auto' else detect_format(raw_data)
     try:
-        if fmt == 'text':
+        if fmt != 'edges' and (args.bit_rate is not None or args.tolerance is not None):
+            raise ValueError('--bit-rate and --tolerance require edge CSV input')
+        if fmt == 'edges':
+            rate = args.bit_rate
+            if rate is None and args.protocol == 'rc5':
+                rate = 500_000 / 889
+            if rate is None:
+                raise ValueError('edge CSV input requires --bit-rate')
+            bits = parse_edge_csv(raw_data.decode('ascii'), rate,
+                                  tolerance=0.2 if args.tolerance is None else args.tolerance)
+        elif fmt == 'text':
             bits = parse_text_bits(raw_data.decode('ascii', errors='replace'))
         else:
             bits = validate_bits(raw_data)
-        result = decode_manchester(
-            bits, args.data_bytes, args.convention, args.invert,
-            preserve_alignment=args.preserve_alignment, sync_word=args.sync_word,
-        )
+        result = None
+        if args.protocol == 'rc5':
+            frame = decode_rc5(bits, active_low=args.active_low)
+            raw = ''.join(map(str, frame.raw_bits))
+            message = (f'RC-5 address={frame.address} command={frame.command} '
+                       f'toggle={frame.toggle} bits={raw}')
+        elif args.protocol == 'differential':
+            decoded = decode_differential(bits, previous_level=args.previous_level)
+            message = ''.join('?' if bit is None else str(bit) for bit in decoded)
+        else:
+            result = decode_manchester(
+                bits, args.data_bytes, args.convention or 'ieee', args.invert,
+                preserve_alignment=args.preserve_alignment, sync_word=args.sync_word,
+            )
     except ValueError as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         return 1
 
-    if result.num_packets == 0 and args.sync_word is not None:
+    if result is not None and result.num_packets == 0 and args.sync_word is not None:
         print('WARNING: No complete sync-framed packets found.', file=sys.stderr)
-    elif result.num_packets == 0:
+    elif result is not None and result.num_packets == 0:
         print(
             'WARNING: No complete packets found. '
             'Check --data-bytes value vs input length '
@@ -189,26 +230,16 @@ def main() -> int:
         clear_screen()
 
     # Write results
-    out_fh = None
     try:
-        if args.output_file:
-            out_fh = open(args.output_file, 'w', encoding='utf-8')
-            out = out_fh
-        else:
-            out = sys.stdout
-
-        print_results(
-            result,
-            output_mode=args.output,
-            verbose=args.verbose,
-            out=out,
-        )
+        stream = open(args.output_file, 'w', encoding='utf-8') if args.output_file else nullcontext(sys.stdout)
+        with stream as out:
+            if result is None:
+                print(message, file=out)
+            else:
+                print_results(result, output_mode=args.output or 'ascii', verbose=args.verbose, out=out)
     except OSError as exc:
         print(f'ERROR: Could not write output file: {exc}', file=sys.stderr)
         return 1
-    finally:
-        if out_fh:
-            out_fh.close()
 
     return 0
 
