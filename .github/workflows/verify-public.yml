@@ -1,0 +1,27 @@
+name: Verify published ManchesterDecoder 2.1.0
+on:
+  push:
+    branches: ['verify/pypi-v2.1.0']
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compare both index manifests
+        run: |
+          for host in test.pypi.org pypi.org; do
+            curl --fail --silent --show-error "https://$host/pypi/manchester-decoder/2.1.0/json" |
+              jq -er '.urls | select(length == 2) | sort_by(.filename)[] | [.filename, .digests.sha256] | @tsv' > "$host.tsv"
+          done
+          cmp test.pypi.org.tsv pypi.org.tsv
+          cat pypi.org.tsv
+      - name: Test public pip and pipx installs
+        run: |
+          export PIP_INDEX_URL=https://pypi.org/simple
+          printf '1001101010101001' > packet
+          python3 -m venv smoke
+          smoke/bin/python -m pip install manchester-decoder==2.1.0
+          smoke/bin/manchester-decode --no-clear -d 1 -f packet | grep -Fx A
+          pipx install manchester-decoder==2.1.0
+          bin_dir=$(pipx environment --value PIPX_BIN_DIR)
+          "$bin_dir/manchester-decode" --no-clear -d 1 -f packet | grep -Fx A
