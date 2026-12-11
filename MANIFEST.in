@@ -1,0 +1,3 @@
+include manchester_decoder.py packet_parser_stub.py requirements.txt .python-version
+recursive-include decoder *.py
+recursive-include tests *.py

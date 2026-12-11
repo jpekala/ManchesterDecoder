@@ -1,5 +1,5 @@
 """
-Unit tests for decoder/utils.py
+Unit tests for manchester_decoder/utils.py
 
 Tests cover:
   - format_hex_dump   (hex dump formatting)
@@ -10,8 +10,8 @@ Tests cover:
 
 import io
 import pytest
-from decoder.utils import format_hex_dump, format_binary, format_ascii, print_results
-from decoder.core import decode_manchester
+from manchester_decoder.utils import format_hex_dump, format_binary, format_ascii, print_results
+from manchester_decoder.core import decode_manchester
 
 
 # ---------------------------------------------------------------------------

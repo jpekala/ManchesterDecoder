@@ -1,0 +1,64 @@
+name: Recover verified v2.1.0 release
+on:
+  push:
+    branches: ['recovery/v2.1.0']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: |
+          git fetch origin tag v2.1.0
+          python -m pip install pypi-attestations==0.0.32 twine
+          python .github/verify-staged.py
+          python -m twine check --strict dist/*
+          sha256sum dist/* > SHA256SUMS
+      - name: Exercise both distributions outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          printf '1001101010101001' > capture.txt
+          for artifact in "$GITHUB_WORKSPACE"/dist/*; do
+            envdir="$RUNNER_TEMP/$(basename "$artifact").env"
+            python -m venv "$envdir"
+            "$envdir/bin/python" -m pip install "$artifact"
+            "$envdir/bin/python" -I -c 'from manchester_decoder import decode_manchester; assert decode_manchester(list(map(int,"1001101010101001")),1).packet_bytes == [[65]]'
+            "$envdir/bin/manchester-decode" -f capture.txt -d 1 --no-clear | grep -Fx A
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: distributions
+          path: |
+            dist/
+            SHA256SUMS
+  pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
+      - run: sha256sum -c SHA256SUMS
+      - uses: pypa/gh-action-pypi-publish@release/v1
+  verify-pypi:
+    needs: pypi
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          package="manchester-decoder==2.1.0"
+          python3 -m venv smoke
+          for attempt in {1..12}; do
+            smoke/bin/python -m pip install --no-cache-dir "$package" && break
+            sleep 5
+          done
+          printf '1001101010101001' > capture.txt
+          smoke/bin/manchester-decode -f capture.txt -d 1 --no-clear | grep -Fx A
+          pipx install "$package"
+          "$HOME/.local/bin/manchester-decode" -f capture.txt -d 1 --no-clear | grep -Fx A

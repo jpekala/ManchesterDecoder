@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "manchester-decoder"
+dynamic = ["version"]
+description = "Decode IEEE and G.E. Thomas Manchester-encoded packets from binary or text captures"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest==9.2.0"]
+
+[project.scripts]
+manchester-decode = "manchester_decoder.cli:main"
+
+[project.urls]
+Repository = "https://github.com/jpekala/ManchesterDecoder"
+
+[tool.setuptools]
+packages = ["manchester_decoder"]
+
+[tool.setuptools.dynamic]
+version = {attr = "manchester_decoder._version.__version__"}

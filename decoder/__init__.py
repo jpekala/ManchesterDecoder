@@ -1,3 +1,3 @@
-"""Manchester Decoder package."""
+"""Compatibility namespace for existing checkout users."""
 
-__version__ = "2.0.0"
+from manchester_decoder import __version__

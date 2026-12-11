@@ -1,6 +1,6 @@
 # Manchester Decoder
 
-A Python 3 command-line tool for decoding Manchester-encoded binary data. Originally written in 2018 and fully refactored in 2026.
+Decode Manchester-encoded captures from a Python program or the `manchester-decode` command. Each packet has a fixed number of data bytes.
 
 ## What is Manchester Encoding?
 
@@ -15,27 +15,41 @@ If both symbols in a pair are identical (no transition), that is a Manchester de
 
 ## Requirements
 
-- Python 3.8+
-- pytest (for running tests)
-
-```
-pip install -r requirements.txt
-```
+The package requires Python 3.10 or newer and uses only the standard library at runtime. Development uses CPython 3.15.2 and pytest 9.2.0.
 
 ## Installation
 
+From the project checkout or extracted source distribution, install into your active virtual environment:
+
 ```bash
-git clone https://github.com/jpekala/ManchesterDecoder.git
-cd ManchesterDecoder
+python -m pip install .
 ```
 
-No installation needed — run directly with Python.
+For an isolated command-line install, use `pipx install .` from the same directory. The distribution name is `manchester-decoder` and the Python import name is `manchester_decoder`.
 
 ## Usage
 
+```bash
+printf '1001101010101001' > capture.txt
+manchester-decode -f capture.txt -d 1 --no-clear
 ```
-python manchester_decoder.py -f FILE -d N [options]
+
+This decodes one packet to `A`. You can also invoke the installed CLI with `python -m manchester_decoder`. From a checkout, `python manchester_decoder.py` accepts the same arguments.
+
+## Python API
+
+```python
+from manchester_decoder import DecodeResult, decode_manchester
+from manchester_decoder.core import parse_text_bits
+
+bits = parse_text_bits("1001101010101001 10")
+result: DecodeResult = decode_manchester(bits, num_data_bytes=1)
+assert result.packet_bytes == [[65]]
+assert result.trailing_bits == 2
+assert result.incomplete_bytes == result.manchester_errors == 0
 ```
+
+Supply a list of encoded 0 and 1 integers, a positive integer packet size in bytes, and optionally `convention="thomas"` or `invert=True`. Invalid sizes and unknown conventions raise `ValueError`. Use `validate_bits` from `manchester_decoder.core` to parse a binary capture.
 
 ### Required Arguments
 
@@ -75,27 +89,27 @@ python manchester_decoder.py -f FILE -d N [options]
 
 Decode a binary file with 14 data bytes per packet:
 ```bash
-python manchester_decoder.py -f capture.bin -d 14
+manchester-decode -f capture.bin -d 14
 ```
 
 Decode a text file of `0`s and `1`s:
 ```bash
-python manchester_decoder.py -f capture.txt -d 14 --format text
+manchester-decode -f capture.txt -d 14 --format text
 ```
 
 Hex dump output with per-packet detail:
 ```bash
-python manchester_decoder.py -f capture.bin -d 14 --output hex --verbose
+manchester-decode -f capture.bin -d 14 --output hex --verbose
 ```
 
 Use G.E. Thomas convention with inverted bits:
 ```bash
-python manchester_decoder.py -f capture.bin -d 14 --convention thomas --invert
+manchester-decode -f capture.bin -d 14 --convention thomas --invert
 ```
 
 Save results to a file:
 ```bash
-python manchester_decoder.py -f capture.bin -d 14 --output hex -o results.txt
+manchester-decode -f capture.bin -d 14 --output hex -o results.txt
 ```
 
 ## Input File Formats
@@ -121,7 +135,7 @@ The tool divides the input bit stream into fixed-size packets:
 packet_size = num_data_bytes × 2 × 8
 ```
 
-Each decoded data byte requires 8 bits; Manchester encoding doubles each bit into a transition pair, so one decoded byte occupies 16 raw bits. The tool processes as many complete packets as the input contains and reports any leftover bits.
+Each decoded data byte requires 8 bits; Manchester encoding doubles each bit into a transition pair, so one decoded byte occupies 16 raw bits. The tool processes as many complete packets as the input contains and reports the remaining raw symbol count as `trailing_bits`. Each identical pair inside a complete packet increments `manchester_errors`. After skipping those pairs, a packet with a partial decoded byte increments `incomplete_bytes`. Only whole bytes appear in `packet_bytes`.
 
 ## Output Example
 
@@ -129,63 +143,48 @@ Each decoded data byte requires 8 bits; Manchester encoding doubles each bit int
 --------------------------------------------
   Manchester Decoder Results
 --------------------------------------------
-  Packets found:            3
+  Packets found:            1
   Manchester decode errors: 0
+  Trailing raw bits:        0
   Incomplete bytes:         0
 --------------------------------------------
 
 Decoded Message:
 
-Hello World!
+A
 ```
 
-With `--output hex --verbose`:
+## Compatibility
 
-```
---------------------------------------------
-  Manchester Decoder Results
---------------------------------------------
-  Packets found:            1
-  Manchester decode errors: 0
-  Incomplete bytes:         0
---------------------------------------------
+The original `packet_parser_stub.py` runs on Python 3 and accepts `--fileName` and `--dataBytes`. Its legacy report includes a character for a partial decoded byte. Both script entry points and the old `decoder.core` and `decoder.utils` imports are available in the checkout and source archive. Use `manchester_decoder` for installed library code.
 
-Packet 0:
-00000000  48 65 6C 6C 6F 20 57 6F  72 6C 64 21              |Hello World!|
-```
-
-## Project Structure
-
-```
-ManchesterDecoder/
-├── manchester_decoder.py     # CLI entry point
-├── decoder/
-│   ├── __init__.py
-│   ├── core.py               # Decode logic: validate_bits, decode_manchester, bits_to_dec
-│   └── utils.py              # Output formatting: hex dump, binary, ASCII
-├── tests/
-│   ├── test_core.py          # 36 unit tests for decode logic
-│   └── test_utils.py         # 26 unit tests for output formatting
-├── packet_parser_stub.py     # Original Python 2 source (kept for reference)
-└── requirements.txt
-```
-
-## Running Tests
+## Development and verification
 
 ```bash
-python -m pytest tests/ -v
+uv python install
+uv venv
+uv pip install -r requirements.txt
+source .venv/bin/activate
+python -m pytest
+uv build
 ```
 
-All 62 tests should pass. The test suite covers:
-- Binary and text input parsing
-- Input format auto-detection
-- `bits_to_dec` with invert and reverse flags
-- Full IEEE and G.E. Thomas decode pipelines
-- Manchester error detection
-- All three output formatters
-- Edge cases: empty input, single bytes, multiple packets, cross-convention mismatch
+The development pin lives in `.python-version`. The test extra in `pyproject.toml` supplies pytest. The CI workflow exercises Python 3.10 through 3.15. Tests cover both conventions, input validation, transition errors, trailing symbols, output formats, and the legacy CLI.
 
 ## History
 
-- **2018** — Original Python 2 single-file script (`packet_parser_stub.py`)
-- **2026** — Full rewrite: Python 3, modular architecture, both Manchester conventions, multiple output modes, 62-test suite
+- **2018** — The original Python 2 decoder read binary captures.
+- **2.0** — The Python 3 rewrite added text input, both conventions and multiple output formats.
+- **2.1** — The library and installed command share the packet decoder. This release adds packet argument validation, trailing-bit reporting, wheel and source packaging, and a Python 3 compatibility entry point for the original flags.
+
+## License and release
+
+ManchesterDecoder is distributed under the [MIT License](LICENSE).
+
+The release workflow runs on version tags such as `v2.1.0`. It verifies the
+package version, tests and builds the distributions, validates clean installs,
+and records SHA-256 hashes. It publishes to TestPyPI first, checks the indexed
+package, and then submits the same distributions to the production environment
+for approval. Configure Trusted Publishing on each index for
+`jpekala/ManchesterDecoder`, workflow `release.yml`, and the respective GitHub
+environment (`testpypi` or `pypi`). Configure a required reviewer for `pypi`.
