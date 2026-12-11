@@ -102,3 +102,46 @@ jobs:
           pipx install "$package"
           bin_dir=$(pipx environment --value PIPX_BIN_DIR)
           "$bin_dir/manchester-decode" -f capture.txt -d 1 --no-clear | grep -Fx A
+  github-release:
+    needs: verify-pypi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
+      - name: Match the release files to public PyPI
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          curl -fsS --retry 5 --retry-all-errors "https://pypi.org/pypi/manchester-decoder/$version/json" > pypi.json
+          sha256sum -c SHA256SUMS
+          sha256sum dist/*.whl dist/*.tar.gz | sort > built.sha256
+          jq -er '.urls | select(length == 2)[] | "\(.digests.sha256)  dist/\(.filename)"' pypi.json | sort > pypi.sha256
+          diff -u pypi.sha256 built.sha256
+      - name: Publish the GitHub release and verify its assets
+        run: |
+          tag="$GITHUB_REF_NAME"
+          endpoint="repos/$GH_REPO/releases/tags/$tag"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh api "$endpoint" > release.json
+            for file in dist/*.whl dist/*.tar.gz; do
+              if ! jq -e --arg name "$(basename "$file")" 'any(.assets[]; .name == $name)' release.json >/dev/null; then
+                gh release upload "$tag" "$file"
+              fi
+            done
+          else
+            gh release create "$tag" --verify-tag --generate-notes --title "ManchesterDecoder ${tag#v}" dist/*.whl dist/*.tar.gz
+          fi
+          gh api "$endpoint" > release.json
+          for file in dist/*.whl dist/*.tar.gz; do
+            digest=$(sha256sum "$file" | cut -d' ' -f1)
+            jq -e --arg name "$(basename "$file")" --arg digest "sha256:$digest" \
+              'any(.assets[]; .name == $name and .state == "uploaded" and .digest == $digest)' release.json
+          done
+          if jq -e '.draft' release.json >/dev/null; then
+            gh release edit "$tag" --draft=false
+          fi

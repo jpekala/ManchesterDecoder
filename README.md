@@ -195,3 +195,7 @@ package, and then submits the same distributions to the production environment
 for approval. Configure Trusted Publishing on each index for
 `jpekala/ManchesterDecoder`, workflow `release.yml`, and the respective GitHub
 environment (`testpypi` or `pypi`). Configure a required reviewer for `pypi`.
+
+After the public PyPI install checks pass, the workflow compares the wheel and
+source archive with PyPI’s SHA-256 hashes. It publishes a GitHub release for the
+same tag and verifies both attached files against those hashes.
