@@ -8,8 +8,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version-file: .python-version
       - run: |
@@ -30,7 +30,7 @@ jobs:
             "$envdir/bin/python" -I -c 'from manchester_decoder import decode_manchester; assert decode_manchester(list(map(int,"1001101010101001")),1).packet_bytes == [[65]]'
             "$envdir/bin/manchester-decode" -f capture.txt -d 1 --no-clear | grep -Fx A
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: distributions
           path: |
@@ -43,7 +43,7 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: distributions
       - run: sha256sum -c SHA256SUMS
@@ -55,7 +55,7 @@ jobs:
     needs: testpypi
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: distributions
       - name: Check staged files against the release and run the installed CLI
@@ -81,7 +81,7 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: distributions
       - run: sha256sum -c SHA256SUMS
@@ -111,7 +111,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: distributions
       - name: Match the release files to public PyPI
