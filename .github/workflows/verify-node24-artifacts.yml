@@ -1,0 +1,49 @@
+name: Verify Node.js 24 release artifacts
+on:
+  push:
+    branches: ['verify/node24-artifacts']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version-file: .python-version
+      - run: |
+          python -m pip install -r requirements.txt build twine
+          python -m pytest
+          python -m build
+          python -m twine check --strict dist/*
+          sha256sum dist/* > SHA256SUMS
+      - name: Exercise both distributions outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          printf '1001101010101001' > capture.txt
+          for artifact in "$GITHUB_WORKSPACE"/dist/*; do
+            envdir="$RUNNER_TEMP/$(basename "$artifact").env"
+            python -m venv "$envdir"
+            "$envdir/bin/python" -m pip install "$artifact"
+            "$envdir/bin/python" -I -c 'from manchester_decoder import decode_manchester; assert decode_manchester(list(map(int,"1001101010101001")),1).packet_bytes == [[65]]'
+            "$envdir/bin/manchester-decode" -f capture.txt -d 1 --no-clear | grep -Fx A
+          done
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: distributions
+          path: |
+            dist/
+            SHA256SUMS
+  roundtrip:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: distributions
+      - name: Verify downloaded wheel and source archive
+        run: |
+          test -f dist/manchester_decoder-2.3.0-py3-none-any.whl
+          test -f dist/manchester_decoder-2.3.0.tar.gz
+          sha256sum -c SHA256SUMS
